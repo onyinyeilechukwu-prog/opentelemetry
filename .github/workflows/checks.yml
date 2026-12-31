@@ -1,0 +1,282 @@
+# Pull request checks: they only look, and change nothing in AWS or the clusters.
+# Required by the ruleset before merging: gitleaks, terraform-staging, terraform-production, checkov, helm.
+
+name: checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # Which parts of the repo this pull request changes
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      terraform: ${{ steps.paths.outputs.terraform }}
+      services: ${{ steps.services.outputs.list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Terraform changed?
+        id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git diff --name-only "$BASE" "$HEAD" | grep -q '^aws/'; then
+            echo "terraform=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "terraform=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Services changed
+        id: services
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          list=$(python3 .github/scripts/changed-services.py "$BASE" "$HEAD")
+          echo "Services to build: $list"
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  # Secrets written into the code
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks 8.30.1 (checksum verified)
+        run: |
+          v=8.30.1
+          curl -sSfLO "https://github.com/gitleaks/gitleaks/releases/download/v${v}/gitleaks_${v}_linux_x64.tar.gz"
+          curl -sSfLO "https://github.com/gitleaks/gitleaks/releases/download/v${v}/gitleaks_${v}_checksums.txt"
+          sha256sum --ignore-missing -c "gitleaks_${v}_checksums.txt"
+          tar -xzf "gitleaks_${v}_linux_x64.tar.gz" gitleaks
+
+      - name: Scan this pull request's commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: ./gitleaks git --redact --log-opts="${BASE}..${HEAD}" .
+
+  # Code quality report (does not block merging)
+  sonarqube:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  # Terraform: format, lint, validate and plan each environment with the read-only plan role.
+  # Always runs (so the required check always reports); the steps only act when aws/ changed.
+  terraform-staging:
+    needs: changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RUN: ${{ needs.changes.outputs.terraform }}
+      TF_VAR_admin_cidr: ${{ secrets.ADMIN_CIDR }}
+    defaults:
+      run:
+        working-directory: aws/environments/staging
+    steps:
+      - name: No Terraform change in this pull request
+        if: env.RUN != 'true'
+        run: echo "aws/ unchanged, nothing to plan"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.RUN == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: env.RUN == 'true'
+        with:
+          terraform_version: "~1.11"
+
+      - name: Format
+        if: env.RUN == 'true'
+        run: terraform fmt -check -recursive ../..
+
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        if: env.RUN == 'true'
+
+      - name: Lint (tflint)
+        if: env.RUN == 'true'
+        run: tflint --recursive --chdir=../..
+
+      - name: Sign in to AWS (read-only plan role)
+        if: env.RUN == 'true'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.TF_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Init, validate, plan
+        if: env.RUN == 'true'
+        run: |
+          terraform init -input=false
+          terraform validate
+          terraform plan -input=false -no-color -lock-timeout=5m
+
+  terraform-production:
+    needs: changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RUN: ${{ needs.changes.outputs.terraform }}
+      TF_VAR_admin_cidr: ${{ secrets.ADMIN_CIDR }}
+    defaults:
+      run:
+        working-directory: aws/environments/production
+    steps:
+      - name: No Terraform change in this pull request
+        if: env.RUN != 'true'
+        run: echo "aws/ unchanged, nothing to plan"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.RUN == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: env.RUN == 'true'
+        with:
+          terraform_version: "~1.11"
+
+      - name: Format
+        if: env.RUN == 'true'
+        run: terraform fmt -check -recursive ../..
+
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        if: env.RUN == 'true'
+
+      - name: Lint (tflint)
+        if: env.RUN == 'true'
+        run: tflint --recursive --chdir=../..
+
+      - name: Sign in to AWS (read-only plan role)
+        if: env.RUN == 'true'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.TF_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Init, validate, plan
+        if: env.RUN == 'true'
+        run: |
+          terraform init -input=false
+          terraform validate
+          terraform plan -input=false -no-color -lock-timeout=5m
+
+  # Insecure settings in Terraform and Kubernetes files
+  checkov:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Run Checkov 3.4.16
+        run: |
+          pip install --quiet checkov==3.4.16
+          checkov -d aws -d k8s --config-file .checkov.yaml
+
+  # Render the chart for each environment, as Argo CD will
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.1
+
+      - name: Render staging and production
+        run: |
+          helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+          for env in staging production; do
+            echo "===== $env ====="
+            helm template otel-demo open-telemetry/opentelemetry-demo --version 0.43.1 \
+              -f k8s/otel-demo/values.yaml -f "k8s/otel-demo/values-${env}.yaml" > "rendered-${env}.yaml"
+            grep -E '^\s+image: ' "rendered-${env}.yaml" | sort -u
+          done
+
+  # Build and scan each changed service (not pushed)
+  build:
+    needs: changes
+    if: needs.changes.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.changes.outputs.services) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint the Dockerfile (hadolint)
+        run: |
+          dockerfile=$(docker compose config --format json | python3 -c "import sys,json,os; b=json.load(sys.stdin)['services']['${{ matrix.service }}']['build']; print(os.path.join(b['context'], b.get('dockerfile','Dockerfile')))")
+          docker run --rm -i hadolint/hadolint:v2.12.0 hadolint --failure-threshold error - < "$dockerfile"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build (cache saved for the release build)
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          IMAGE_NAME: check
+          DEMO_VERSION: pr
+        with:
+          source: .
+          files: compose.yaml
+          targets: ${{ matrix.service }}
+          load: true
+          set: |
+            ${{ matrix.service }}.cache-from=type=gha,scope=${{ matrix.service }}
+            ${{ matrix.service }}.cache-to=type=gha,mode=max,scope=${{ matrix.service }}
+
+      - name: Trivy report (HIGH and CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: check:pr-${{ matrix.service }}
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+
+      - name: Trivy gate (stop on CRITICAL with a fix available)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: check:pr-${{ matrix.service }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"

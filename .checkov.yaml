@@ -1,0 +1,30 @@
+# Checkov settings for the pull request checks (checkov -d aws -d k8s --config-file .checkov.yaml).
+# Each skipped check has its reason.
+framework:
+  - terraform
+  - kubernetes
+skip-check:
+  # EKS: three log types (api, audit, authenticator) are on; the other two add cost without much value here
+  - CKV_AWS_37
+  # EKS: the public API endpoint is open only to the admin IP, and every call needs IAM
+  - CKV_AWS_39
+  # EKS: Checkov 3.4.16 does not know Kubernetes 1.37 yet
+  - CKV_AWS_339
+  # Official AWS Load Balancer Controller policy uses "*" for actions that cannot be scoped
+  - CKV_AWS_355
+  - CKV_AWS_290
+  # Log groups keep 7 days with AWS's own encryption (learning project; cost)
+  - CKV_AWS_338
+  - CKV_AWS_158
+  # The KMS key uses AWS's default key policy (account root only)
+  - CKV2_AWS_64
+  # Node metadata hop limit 2: pods on the node need it to reach IMDSv2 (tokens still required)
+  - CKV_AWS_341
+  # ECR uses AWS's standard encryption rather than a customer KMS key
+  - CKV_AWS_136
+  # The apply role creates networks, clusters and IAM roles; it is usable only from the staging and production environments
+  - CKV_AWS_274
+  # The placeholder HTTP load balancer exists only for the design test (create_test_alb), never in staging or production
+  - CKV_AWS_103
+  - CKV2_AWS_20
+  - CKV2_AWS_28
