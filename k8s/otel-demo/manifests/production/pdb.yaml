@@ -1,0 +1,145 @@
+# Keep at least one copy of each shopping-path service running while nodes are drained or replaced
+# (node updates, the Cluster Autoscaler removing a node).
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: frontend-proxy
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: frontend-proxy
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: frontend
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: frontend
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: product-catalog
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: product-catalog
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cart
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: cart
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: checkout
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: checkout
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: currency
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: currency
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payment
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: payment
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: shipping
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: shipping
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: quote
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: quote
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: email
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: email
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: recommendation
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: recommendation
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ad
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: ad
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: image-provider
+  namespace: otel-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      opentelemetry.io/name: image-provider

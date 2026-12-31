@@ -1,0 +1,60 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: otel-demo
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+      chart: opentelemetry-demo
+      targetRevision: 0.43.1
+      helm:
+        releaseName: otel-demo
+        valueFiles:
+          - $values/k8s/otel-demo/values.yaml
+          - $values/k8s/otel-demo/values-production.yaml
+    - repoURL: https://github.com/onyinyeilechukwu-prog/opentelemetry.git
+      targetRevision: main
+      ref: values
+    - repoURL: https://github.com/onyinyeilechukwu-prog/opentelemetry.git
+      targetRevision: main
+      path: k8s/otel-demo/manifests/production
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: otel-demo
+  # The Horizontal Pod Autoscaler sets these Deployments' copies; Argo CD must not reset them
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: frontend-proxy
+      namespace: otel-demo
+      jsonPointers:
+        - /spec/replicas
+    - group: apps
+      kind: Deployment
+      name: frontend
+      namespace: otel-demo
+      jsonPointers:
+        - /spec/replicas
+    - group: apps
+      kind: Deployment
+      name: checkout
+      namespace: otel-demo
+      jsonPointers:
+        - /spec/replicas
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

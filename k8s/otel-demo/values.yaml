@@ -1,9 +1,13 @@
+# Settings shared by staging and production (chart open-telemetry/opentelemetry-demo 0.43.1).
+# Each environment adds its own file: values-staging.yaml or values-production.yaml (image tag, copies).
+
 default:
   image:
-    repository: 376541704366.dkr.ecr.us-east-1.amazonaws.com/otel-demo
-    tag: "31e5791527ed"
+    # Our images, built by the pipeline: <repository>:<tag>-<service>
+    repository: 376541704366.dkr.ecr.us-east-1.amazonaws.com/opentelemetry
 
 components:
+  # Not built (no Kafka in this project)
   accounting:
     enabled: false
   fraud-detection:
@@ -17,6 +21,7 @@ components:
   mcp:
     enabled: false
 
+  # Checkout normally waits for Kafka; run it without
   checkout:
     initContainers: []
     envOverrides:

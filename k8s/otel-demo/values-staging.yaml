@@ -1,0 +1,6 @@
+# Staging: one copy of each service. The pipeline changes the tag below through a pull request
+# that merges itself once the checks pass.
+
+default:
+  image:
+    tag: "none"

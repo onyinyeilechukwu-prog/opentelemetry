@@ -1,0 +1,189 @@
+# Production: highly available. Two copies of every service on the shopping path, spread across
+# both zones (preferred), so a pod, a node or a whole zone can fail without the shop going down.
+# The pipeline changes the tag below through a pull request that you review and merge.
+
+default:
+  image:
+    tag: "none"
+
+components:
+  frontend-proxy:
+    replicas: 2
+    # CPU request: the Horizontal Pod Autoscaler measures CPU use against it
+    resources:
+      requests:
+        cpu: 100m
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: frontend-proxy
+
+  frontend:
+    replicas: 2
+    # CPU request: the Horizontal Pod Autoscaler measures CPU use against it
+    resources:
+      requests:
+        cpu: 100m
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: frontend
+
+  product-catalog:
+    replicas: 2
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: product-catalog
+
+  cart:
+    replicas: 2
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: cart
+
+  checkout:
+    replicas: 2
+    # CPU request: the Horizontal Pod Autoscaler measures CPU use against it
+    resources:
+      requests:
+        cpu: 50m
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: checkout
+
+  currency:
+    replicas: 2
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: currency
+
+  payment:
+    replicas: 2
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: payment
+
+  shipping:
+    replicas: 2
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: shipping
+
+  quote:
+    replicas: 2
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: quote
+
+  email:
+    replicas: 2
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: email
+
+  recommendation:
+    replicas: 2
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: recommendation
+
+  ad:
+    replicas: 2
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: ad
+
+  image-provider:
+    replicas: 2
+    schedulingRules:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    opentelemetry.io/name: image-provider
