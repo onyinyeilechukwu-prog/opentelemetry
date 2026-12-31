@@ -1,0 +1,95 @@
+# Promote: runs when staging's tag changes on main (after the staging pull request merges).
+# Waits for Argo CD to deploy staging, checks the staging website works, then opens a pull request
+# that gives production the same tag. Merging that pull request is your approval to release.
+
+name: promote
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - k8s/otel-demo/values-staging.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote
+  cancel-in-progress: true
+
+env:
+  STAGING_URL: https://staging.onyinyeilechukwu.com
+  STAGING_VALUES: k8s/otel-demo/values-staging.yaml
+  PRODUCTION_VALUES: k8s/otel-demo/values-production.yaml
+
+jobs:
+  # The automatic check on staging (smoke test)
+  smoke-test:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tags.outputs.staging }}
+      promote: ${{ steps.tags.outputs.promote }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the tags
+        id: tags
+        run: |
+          staging=$(grep -m1 -E '^    tag: ' "$STAGING_VALUES" | cut -d'"' -f2)
+          production=$(grep -m1 -E '^    tag: ' "$PRODUCTION_VALUES" | cut -d'"' -f2)
+          promote=true
+          if [ "$staging" = "none" ] || [ "$staging" = "$production" ]; then
+            promote=false
+          fi
+          echo "staging=$staging" >> "$GITHUB_OUTPUT"
+          echo "promote=$promote" >> "$GITHUB_OUTPUT"
+          echo "staging: $staging | production: $production | promote: $promote"
+
+      - name: Wait for Argo CD to deploy staging
+        if: steps.tags.outputs.promote == 'true'
+        run: sleep 240
+
+      - name: Check the shop and the product list
+        if: steps.tags.outputs.promote == 'true'
+        run: |
+          for attempt in $(seq 1 20); do
+            if curl -fsS -o /dev/null "$STAGING_URL/" \
+               && curl -fsS "$STAGING_URL/api/products" | grep -q '"id"'; then
+              echo "Staging is healthy (attempt $attempt)"
+              exit 0
+            fi
+            echo "Not ready yet (attempt $attempt of 20), retrying in 30 seconds"
+            sleep 30
+          done
+          echo "Staging did not pass the check: nothing is promoted"
+          exit 1
+
+  # Open the production pull request with the same tag (you review and merge it)
+  promote:
+    needs: smoke-test
+    if: needs.smoke-test.outputs.promote == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.PR_TOKEN }}
+
+      - name: Change production's tag and open the pull request
+        env:
+          GH_TOKEN: ${{ secrets.PR_TOKEN }}
+          TAG: ${{ needs.smoke-test.outputs.tag }}
+        run: |
+          branch="release/production-${TAG}"
+          sed -i -E "0,/^    tag: \".*\"/s//    tag: \"${TAG}\"/" "$PRODUCTION_VALUES"
+          git diff --stat
+          git config user.name "opentelemetry-release"
+          git config user.email "opentelemetry-release@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "production: deploy ${TAG}"
+          git push -u origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "production: deploy ${TAG}" \
+            --body "Staging is running \`${TAG}\` and passed the automatic check. Merge this pull request to deploy the same images to production; Argo CD on the production cluster then deploys it. To roll back later, revert this pull request."
