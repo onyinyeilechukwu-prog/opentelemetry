@@ -228,7 +228,8 @@ jobs:
           helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
           for env in staging production; do
             echo "===== $env ====="
-            helm template otel-demo open-telemetry/opentelemetry-demo --version 0.43.1 \
+            # --skip-schema-validation: the same as Argo CD (the chart's schema only allows web probes)
+            helm template otel-demo open-telemetry/opentelemetry-demo --version 0.43.1 --skip-schema-validation \
               -f k8s/otel-demo/values.yaml -f "k8s/otel-demo/values-${env}.yaml" > "rendered-${env}.yaml"
             grep -E '^\s+image: ' "rendered-${env}.yaml" | sort -u
           done

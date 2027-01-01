@@ -24,9 +24,62 @@ components:
   opamp-server:
     enabled: false
 
+  # Health probes, checked by Kubernetes every few seconds for as long as each pod runs.
+  #   readinessProbe: until it passes, the pod gets no traffic (and Argo CD does not report Healthy)
+  #   livenessProbe:  if it keeps failing, Kubernetes restarts the pod. It starts late
+  #                   (initialDelaySeconds) so a slow start is not mistaken for a hang.
+  # grpc: the service answers the standard gRPC health check. httpGet: a health page.
+  # tcpSocket: the service has no health check, so the probe only checks its port accepts connections.
+
   # Checkout normally waits for Kafka; run it without
   checkout:
     initContainers: []
     envOverrides:
       - name: KAFKA_ADDR
         value: ""
+    readinessProbe: {grpc: {port: 8080}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {grpc: {port: 8080}, initialDelaySeconds: 60, periodSeconds: 20}
+
+  ad:
+    readinessProbe: {grpc: {port: 8080}, initialDelaySeconds: 10, periodSeconds: 10}
+    livenessProbe: {grpc: {port: 8080}, initialDelaySeconds: 120, periodSeconds: 20}
+  cart:
+    readinessProbe: {grpc: {port: 8080}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {grpc: {port: 8080}, initialDelaySeconds: 60, periodSeconds: 20}
+  currency:
+    readinessProbe: {grpc: {port: 8080}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {grpc: {port: 8080}, initialDelaySeconds: 60, periodSeconds: 20}
+  payment:
+    readinessProbe: {grpc: {port: 8080}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {grpc: {port: 8080}, initialDelaySeconds: 60, periodSeconds: 20}
+  product-catalog:
+    readinessProbe: {grpc: {port: 8080}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {grpc: {port: 8080}, initialDelaySeconds: 60, periodSeconds: 20}
+  shipping:
+    readinessProbe: {httpGet: {path: /health, port: 8080}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {httpGet: {path: /health, port: 8080}, initialDelaySeconds: 60, periodSeconds: 20}
+  frontend-proxy:
+    # Envoy's own readiness page, on its admin port
+    readinessProbe: {httpGet: {path: /ready, port: 10000}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {httpGet: {path: /ready, port: 10000}, initialDelaySeconds: 60, periodSeconds: 20}
+  frontend:
+    readinessProbe: {tcpSocket: {port: 8080}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {tcpSocket: {port: 8080}, initialDelaySeconds: 60, periodSeconds: 20}
+  email:
+    readinessProbe: {tcpSocket: {port: 8080}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {tcpSocket: {port: 8080}, initialDelaySeconds: 60, periodSeconds: 20}
+  quote:
+    readinessProbe: {tcpSocket: {port: 8080}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {tcpSocket: {port: 8080}, initialDelaySeconds: 60, periodSeconds: 20}
+  recommendation:
+    readinessProbe: {tcpSocket: {port: 8080}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {tcpSocket: {port: 8080}, initialDelaySeconds: 60, periodSeconds: 20}
+  image-provider:
+    readinessProbe: {tcpSocket: {port: 8081}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {tcpSocket: {port: 8081}, initialDelaySeconds: 60, periodSeconds: 20}
+  telemetry-docs:
+    readinessProbe: {tcpSocket: {port: 8000}, initialDelaySeconds: 5, periodSeconds: 10}
+    livenessProbe: {tcpSocket: {port: 8000}, initialDelaySeconds: 60, periodSeconds: 20}
+  load-generator:
+    readinessProbe: {tcpSocket: {port: 8089}, initialDelaySeconds: 10, periodSeconds: 10}
+    livenessProbe: {tcpSocket: {port: 8089}, initialDelaySeconds: 60, periodSeconds: 20}
