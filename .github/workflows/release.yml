@@ -9,6 +9,9 @@
 #   6. production-infra   after your approval: Terraform apply, then install Argo CD on production
 #   7. production-release the same images in production's values file; you review and merge it
 # A merge that only changes the values files (the pull requests this workflow opens) does nothing here.
+# From staging-infra on, each job says "not cancelled, and the job before succeeded": without that,
+# GitHub skips a job whenever any earlier job in the chain was skipped (for example retag, when
+# every service was built), even if the job just before it succeeded.
 
 name: release
 
@@ -211,7 +214,7 @@ jobs:
   staging-infra:
     needs: [prepare, build, retag]
     if: >-
-      always() && needs.prepare.outputs.deploy == 'true' &&
+      !cancelled() && needs.prepare.outputs.deploy == 'true' &&
       (needs.build.result == 'success' || needs.build.result == 'skipped') &&
       (needs.retag.result == 'success' || needs.retag.result == 'skipped')
     runs-on: ubuntu-latest
@@ -255,6 +258,7 @@ jobs:
   #    pass; this job waits for the merge, so the smoke test only starts after Argo CD has the change.
   staging-release:
     needs: [prepare, staging-infra]
+    if: ${{ !cancelled() && needs.staging-infra.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -310,6 +314,7 @@ jobs:
   # 5. The automatic check on staging
   smoke-test:
     needs: staging-release
+    if: ${{ !cancelled() && needs.staging-release.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Wait for Argo CD to deploy staging
@@ -332,6 +337,7 @@ jobs:
   # 6. Production infrastructure, after your approval: Terraform apply, then Argo CD
   production-infra:
     needs: smoke-test
+    if: ${{ !cancelled() && needs.smoke-test.result == 'success' }}
     runs-on: ubuntu-latest
     environment: production
     permissions:
@@ -372,6 +378,7 @@ jobs:
   # 7. The same images for production. You review and merge this pull request: that is the release.
   production-release:
     needs: [prepare, production-infra]
+    if: ${{ !cancelled() && needs.production-infra.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
