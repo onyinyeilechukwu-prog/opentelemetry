@@ -1,15 +1,14 @@
 # Release: runs after every merge to main (or by hand with "Run workflow"). One stage at a time,
 # each waiting for the one before it:
-#   1. prepare            work out the new tag and which services to build
-#   2. build / retag      build and scan the changed services, copy the rest under the new tag (ECR)
-#   3. staging-infra      after your approval: Terraform apply, then install Argo CD on staging
-#   4. staging-release    pin the new images (tag + digest) in staging's values file; the pull request
-#                         merges itself once the checks pass, and Argo CD deploys it
-#   5. smoke-test         check the staging website works
-#   6. production-infra   after your approval: Terraform apply, then install Argo CD on production
-#   7. production-release the same images in production's values file; you review and merge it
+#   1. prepare      work out the new tag and which services to build
+#   2. build/retag  build and scan the changed services, copy the rest under the new tag (ECR)
+#   3. staging      after your approval, in order: Terraform apply, install Argo CD, pin the new
+#                   images (tag + digest) through a pull request that merges itself, wait until
+#                   Argo CD reports the shop Healthy, then the smoke and checkout tests
+#   4. production   after your approval: Terraform apply, install Argo CD, then the pull request
+#                   with the same images, which you review and merge
 # A merge that only changes the values files (the pull requests this workflow opens) does nothing here.
-# From staging-infra on, each job says "not cancelled, and the job before succeeded": without that,
+# Jobs after build/retag say "not cancelled, and the job before succeeded": without that,
 # GitHub skips a job whenever any earlier job in the chain was skipped (for example retag, when
 # every service was built), even if the job just before it succeeded.
 
@@ -34,7 +33,6 @@ concurrency:
 
 env:
   STAGING_VALUES: k8s/otel-demo/values-staging.yaml
-  PRODUCTION_VALUES: k8s/otel-demo/values-production.yaml
   STAGING_URL: https://staging.onyinyeilechukwu.com
 
 jobs:
@@ -209,9 +207,9 @@ jobs:
               --image-manifest "$manifest" --image-manifest-media-type "$media" > /dev/null
           done
 
-  # 3. Staging infrastructure, after your approval: Terraform apply, then Argo CD.
-  #    Runs on every release: it builds staging if it does not exist, and changes nothing if it does.
-  staging-infra:
+  # 3. Staging, after your approval. One job, so it opens the API server to one runner only.
+  #    Builds staging if it does not exist; changes nothing in the infrastructure if it does.
+  staging:
     needs: [prepare, build, retag]
     if: >-
       !cancelled() && needs.prepare.outputs.deploy == 'true' &&
@@ -226,10 +224,12 @@ jobs:
       TF_VAR_admin_cidr: ${{ secrets.ADMIN_CIDR }}
       ADMIN_CIDR: ${{ secrets.ADMIN_CIDR }}
       AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
+          token: ${{ secrets.PR_TOKEN }}
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
@@ -245,99 +245,39 @@ jobs:
           role-to-assume: ${{ vars.TF_APPLY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Terraform apply (staging)
+      - name: Terraform apply
         working-directory: aws/environments/staging
         run: |
           terraform init -input=false
           terraform apply -input=false -auto-approve -no-color -lock-timeout=5m
 
-      - name: Install Argo CD on staging
-        run: .github/scripts/install-argocd.sh staging otel-staging
+      - name: Open the API server to this runner
+        run: .github/scripts/api-access.sh open otel-staging
 
-  # 4. Pin the new images in staging's values file. The pull request merges itself once the checks
-  #    pass; this job waits for the merge, so the smoke test only starts after Argo CD has the change.
-  staging-release:
-    needs: [prepare, staging-infra]
-    if: ${{ !cancelled() && needs.staging-infra.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          token: ${{ secrets.PR_TOKEN }}
+      - name: Install Argo CD
+        run: |
+          aws eks update-kubeconfig --name otel-staging --region "$AWS_REGION"
+          .github/scripts/install-argocd.sh staging
 
-      - name: Sign in to AWS (image push role, reads the image digests)
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
-        with:
-          role-to-assume: ${{ vars.IMAGE_PUSH_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-
-      - name: Pin the images, open the pull request, wait for it to merge
+      - name: Pin the new images (pull request that merges itself)
         env:
           GH_TOKEN: ${{ secrets.PR_TOKEN }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
-        run: |
-          .github/scripts/pin-images.sh "$STAGING_VALUES" "$TAG"
-          if git diff --quiet; then
-            echo "Staging already runs $TAG: nothing to change"
-            exit 0
-          fi
+        run: .github/scripts/release-pr.sh staging "$TAG" auto
 
-          branch="release/staging-${TAG}"
-          git config user.name "opentelemetry-release"
-          git config user.email "opentelemetry-release@users.noreply.github.com"
-          git switch -C "$branch"
-          git commit -am "staging: deploy ${TAG}"
-          # --force: a re-run of this job replaces its own branch instead of failing
-          git push --force -u origin "$branch"
-          if [ "$(gh pr view "$branch" --json state -q .state 2>/dev/null)" != "OPEN" ]; then
-            gh pr create --base main --head "$branch" \
-              --title "staging: deploy ${TAG}" \
-              --body "Pins staging to the images of \`${TAG}\` (tag and digest), built and scanned by run ${GITHUB_RUN_ID}. Merges itself once the required checks pass; Argo CD on the staging cluster then deploys it."
-          fi
-          # Fails if no checks are required on main (the ruleset), rather than merging unchecked
-          gh pr merge "$branch" --auto --squash --delete-branch
+      - name: Wait until Argo CD reports the shop Healthy
+        run: .github/scripts/wait-healthy.sh otel-demo
 
-          for _ in $(seq 1 60); do
-            state=$(gh pr view "$branch" --json state -q .state)
-            [ "$state" = "MERGED" ] && { echo "Merged: Argo CD on staging takes it from here"; exit 0; }
-            [ "$state" = "CLOSED" ] && { echo "The pull request was closed without merging"; exit 1; }
-            echo "Waiting for the checks and the merge ($state)"
-            sleep 30
-          done
-          echo "The pull request did not merge within 30 minutes: look at its checks"
-          exit 1
+      - name: Smoke and checkout tests
+        run: .github/scripts/smoke-test.sh "$STAGING_URL"
 
-  # 5. The automatic check on staging
-  smoke-test:
-    needs: staging-release
-    if: ${{ !cancelled() && needs.staging-release.result == 'success' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Wait for Argo CD to deploy staging
-        run: sleep 240
+      - name: Close the API server to this runner
+        if: always()
+        run: .github/scripts/api-access.sh close otel-staging
 
-      - name: Check the shop and the product list
-        run: |
-          for attempt in $(seq 1 20); do
-            if curl -fsS -o /dev/null "$STAGING_URL/" \
-               && curl -fsS "$STAGING_URL/api/products" | grep -q '"id"'; then
-              echo "Staging is healthy (attempt $attempt)"
-              exit 0
-            fi
-            echo "Not ready yet (attempt $attempt of 20), retrying in 30 seconds"
-            sleep 30
-          done
-          echo "Staging did not pass the check: nothing goes to production"
-          exit 1
-
-  # 6. Production infrastructure, after your approval: Terraform apply, then Argo CD
-  production-infra:
-    needs: smoke-test
-    if: ${{ !cancelled() && needs.smoke-test.result == 'success' }}
+  # 4. Production, after your approval: Terraform apply, Argo CD, then the pull request you merge
+  production:
+    needs: [prepare, staging]
+    if: ${{ !cancelled() && needs.staging.result == 'success' }}
     runs-on: ubuntu-latest
     environment: production
     permissions:
@@ -347,10 +287,12 @@ jobs:
       TF_VAR_admin_cidr: ${{ secrets.ADMIN_CIDR }}
       ADMIN_CIDR: ${{ secrets.ADMIN_CIDR }}
       AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
+          token: ${{ secrets.PR_TOKEN }}
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
@@ -366,54 +308,25 @@ jobs:
           role-to-assume: ${{ vars.TF_APPLY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Terraform apply (production)
+      - name: Terraform apply
         working-directory: aws/environments/production
         run: |
           terraform init -input=false
           terraform apply -input=false -auto-approve -no-color -lock-timeout=5m
 
-      - name: Install Argo CD on production
-        run: .github/scripts/install-argocd.sh production otel-production
+      - name: Open the API server to this runner
+        run: .github/scripts/api-access.sh open otel-production
 
-  # 7. The same images for production. You review and merge this pull request: that is the release.
-  production-release:
-    needs: [prepare, production-infra]
-    if: ${{ !cancelled() && needs.production-infra.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          token: ${{ secrets.PR_TOKEN }}
+      - name: Install Argo CD
+        run: |
+          aws eks update-kubeconfig --name otel-production --region "$AWS_REGION"
+          .github/scripts/install-argocd.sh production
 
-      - name: Sign in to AWS (image push role, reads the image digests)
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
-        with:
-          role-to-assume: ${{ vars.IMAGE_PUSH_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
+      - name: Close the API server to this runner
+        if: always()
+        run: .github/scripts/api-access.sh close otel-production
 
-      - name: Pin the same images and open the pull request
+      - name: Pin the same images (pull request you review and merge)
         env:
           GH_TOKEN: ${{ secrets.PR_TOKEN }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
-        run: |
-          .github/scripts/pin-images.sh "$PRODUCTION_VALUES" "$TAG"
-          if git diff --quiet; then
-            echo "Production already runs $TAG: nothing to change"
-            exit 0
-          fi
-
-          branch="release/production-${TAG}"
-          git config user.name "opentelemetry-release"
-          git config user.email "opentelemetry-release@users.noreply.github.com"
-          git switch -C "$branch"
-          git commit -am "production: deploy ${TAG}"
-          git push --force -u origin "$branch"
-          if [ "$(gh pr view "$branch" --json state -q .state 2>/dev/null)" != "OPEN" ]; then
-            gh pr create --base main --head "$branch" \
-              --title "production: deploy ${TAG}" \
-              --body "Staging runs \`${TAG}\` and passed the automatic check. Merge this pull request to run exactly the same images (same digests) in production; Argo CD on the production cluster then deploys it. To roll back later, revert this pull request."
-          fi
+        run: .github/scripts/release-pr.sh production "$TAG" manual
