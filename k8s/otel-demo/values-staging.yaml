@@ -1,5 +1,6 @@
-# Staging: one copy of each service. The pipeline changes the tag below through a pull request
-# that merges itself once the checks pass.
+# Staging: one copy of each service. The release pipeline pins the images (the tag below, and
+# tag + digest per service under components) through a pull request that merges itself once the
+# checks pass (.github/scripts/pin-images.sh).
 
 default:
   image:

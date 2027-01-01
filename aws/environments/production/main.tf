@@ -48,8 +48,9 @@ module "platform" {
   node_min     = 3
   node_max     = 4
 
-  admin_cidr          = var.admin_cidr
-  admin_principal_arn = "arn:aws:iam::376541704366:user/onyinye-01"
+  admin_cidr             = var.admin_cidr
+  admin_principal_arn    = "arn:aws:iam::376541704366:user/onyinye-01"
+  pipeline_principal_arn = "arn:aws:iam::376541704366:role/opentelemetry-terraform-apply"
 
   domain_name               = "onyinyeilechukwu.com"
   subject_alternative_names = ["www.onyinyeilechukwu.com"]

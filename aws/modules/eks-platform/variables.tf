@@ -56,6 +56,11 @@ variable "admin_principal_arn" {
   type        = string
 }
 
+variable "pipeline_principal_arn" {
+  description = "IAM role the release pipeline uses (the Terraform apply role); gets cluster admin so it can install Argo CD"
+  type        = string
+}
+
 # Design options
 
 variable "nat_mode" {
