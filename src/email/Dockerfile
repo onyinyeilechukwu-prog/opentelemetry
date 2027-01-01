@@ -13,6 +13,11 @@ RUN apk update && \
 
 FROM docker.io/library/ruby:4.0.5-alpine3.22@sha256:fae3127404cb61d6897d7eed08e65ec7ccc96ba0542dc7c44712efa9b2ef78f0
 
+# Remove the debug gem that ships with Ruby: the app never loads it (bundle exec loads only
+# Gemfile.lock) and its copy has CRITICAL CVEs. The build stops if it is still installed.
+RUN gem uninstall --install-dir "$(ruby -e 'print Gem.default_dir')" --all --executables --ignore-dependencies debug \
+  && ! gem list --installed '^debug$'
+
 COPY --from=builder /usr/local/bundle/ /usr/local/bundle/
 
 WORKDIR /email_server
