@@ -22,6 +22,10 @@ spec:
           - ingress
         domainFilters:
           - staging.onyinyeilechukwu.com
+        # The hosted zone is onyinyeilechukwu.com, a parent of the filter above. Without this flag
+        # ExternalDNS ignores that zone, finds none to manage, and never creates the staging record.
+        extraArgs:
+          - --aws-zone-match-parent
         policy: sync
         # Marks the records this cluster owns, so staging and production never touch each other's
         txtOwnerId: otel-staging

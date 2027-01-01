@@ -20,6 +20,9 @@ components:
     enabled: false
   mcp:
     enabled: false
+  # OpAMP server (remote management of collectors): optional, and not one of the 16 images we build
+  opamp-server:
+    enabled: false
 
   # Checkout normally waits for Kafka; run it without
   checkout:
