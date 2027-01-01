@@ -13,6 +13,9 @@ spec:
       targetRevision: 0.43.1
       helm:
         releaseName: otel-demo
+        # The chart's schema only allows web (httpGet) probes; our values also use gRPC and port
+        # probes, which Kubernetes supports and still validates when it applies them
+        skipSchemaValidation: true
         valueFiles:
           - $values/k8s/otel-demo/values.yaml
           - $values/k8s/otel-demo/values-production.yaml
