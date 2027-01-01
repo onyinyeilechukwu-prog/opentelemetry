@@ -1,0 +1,12 @@
+# Argo CD settings (chart argo/argo-cd 10.21.2, Argo CD v3.6.7), the same on staging and production.
+# The release pipeline installs it with Helm right after Terraform builds the cluster.
+
+# No Dex: nobody signs in through an outside identity provider. You open the web page with
+# kubectl port-forward and the admin password, so less software runs and less can go wrong.
+dex:
+  enabled: false
+
+# Argo CD's web page stays inside the cluster (no load balancer, no public address)
+server:
+  service:
+    type: ClusterIP

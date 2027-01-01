@@ -1,7 +1,14 @@
-# Release: runs after every merge to main (or by hand with "Run workflow").
-# Builds and scans only the services that changed (all 16 the first time, when ECR has none),
-# pushes them to ECR, copies the rest under the same new tag, applies Terraform if it changed,
-# then opens the pull request that updates staging's tag and merges itself once the checks pass.
+# Release: runs after every merge to main (or by hand with "Run workflow"). One stage at a time,
+# each waiting for the one before it:
+#   1. prepare            work out the new tag and which services to build
+#   2. build / retag      build and scan the changed services, copy the rest under the new tag (ECR)
+#   3. staging-infra      after your approval: Terraform apply, then install Argo CD on staging
+#   4. staging-release    pin the new images (tag + digest) in staging's values file; the pull request
+#                         merges itself once the checks pass, and Argo CD deploys it
+#   5. smoke-test         check the staging website works
+#   6. production-infra   after your approval: Terraform apply, then install Argo CD on production
+#   7. production-release the same images in production's values file; you review and merge it
+# A merge that only changes the values files (the pull requests this workflow opens) does nothing here.
 
 name: release
 
@@ -14,10 +21,6 @@ on:
         description: "Rebuild every service (for example after a base image security fix)"
         type: boolean
         default: false
-      apply_infra:
-        description: "Apply Terraform to staging and production even if aws/ did not change"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -28,9 +31,11 @@ concurrency:
 
 env:
   STAGING_VALUES: k8s/otel-demo/values-staging.yaml
+  PRODUCTION_VALUES: k8s/otel-demo/values-production.yaml
+  STAGING_URL: https://staging.onyinyeilechukwu.com
 
 jobs:
-  # Decide what this run does
+  # 1. Decide what this run does
   prepare:
     runs-on: ubuntu-latest
     permissions:
@@ -41,8 +46,7 @@ jobs:
       current: ${{ steps.plan.outputs.current }}
       build: ${{ steps.plan.outputs.build }}
       retag: ${{ steps.plan.outputs.retag }}
-      release: ${{ steps.plan.outputs.release }}
-      infra: ${{ steps.plan.outputs.infra }}
+      deploy: ${{ steps.plan.outputs.deploy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,11 +65,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           BUILD_ALL_INPUT: ${{ inputs.build_all }}
-          APPLY_INFRA_INPUT: ${{ inputs.apply_infra }}
           ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
         run: |
           tag="${GITHUB_SHA::12}"
-          current=$(grep -m1 -E '^    tag: ' "$STAGING_VALUES" | cut -d'"' -f2)
+          current=$(yq '.default.image.tag' "$STAGING_VALUES")
 
           # Build everything if asked, or if ECR has no images for the current version (first run)
           build_all=false
@@ -85,32 +88,34 @@ jobs:
           else
             build=$(python3 .github/scripts/changed-services.py "$base" "$GITHUB_SHA")
           fi
+
+          # Deploy when a service, the infrastructure or the Argo CD setup changed, or when run by hand.
+          # A merge that only changes the values files (this workflow's own pull requests) deploys nothing.
+          deploy=false
+          [ "$build" != "[]" ] && deploy=true
+          if git diff --name-only "$base" "$GITHUB_SHA" \
+               | grep -qE '^(aws/(environments/(staging|production)|modules/eks-platform)/|k8s/argocd/|\.github/)'; then
+            deploy=true
+          fi
+          [ "$EVENT" = "workflow_dispatch" ] && deploy=true
+
+          # Every release has all 16 images under the new tag: the rest are copied, not rebuilt
           retag=$(python3 -c "import json,sys; a=json.loads(sys.argv[1]); b=json.loads(sys.argv[2]); print(json.dumps([s for s in a if s not in b]))" \
             "$(python3 .github/scripts/changed-services.py 0 0 --all)" "$build")
-
-          release=false
-          [ "$build" != "[]" ] && release=true
-
-          infra=false
-          if git diff --name-only "$base" "$GITHUB_SHA" | grep -qE '^aws/(environments/(staging|production)|modules/eks-platform)/'; then
-            infra=true
-          fi
-          [ "$APPLY_INFRA_INPUT" = "true" ] && infra=true
 
           {
             echo "tag=$tag"
             echo "current=$current"
             echo "build=$build"
             echo "retag=$retag"
-            echo "release=$release"
-            echo "infra=$infra"
+            echo "deploy=$deploy"
           } >> "$GITHUB_OUTPUT"
-          echo "New tag: $tag | current: $current | build: $build | copy: $retag | release: $release | infra: $infra"
+          echo "New tag: $tag | current: $current | build: $build | copy: $retag | deploy: $deploy"
 
-  # Build, scan and push each service that changed
+  # 2a. Build, scan and push each service that changed
   build:
     needs: prepare
-    if: needs.prepare.outputs.release == 'true'
+    if: needs.prepare.outputs.deploy == 'true' && needs.prepare.outputs.build != '[]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -169,10 +174,10 @@ jobs:
       - name: Push to ECR
         run: docker push "${IMAGE_NAME}:${DEMO_VERSION}-${{ matrix.service }}"
 
-  # Give every unchanged service the new tag by copying its current image in ECR (no rebuild)
+  # 2b. Give every unchanged service the new tag by copying its current image in ECR (no rebuild)
   retag:
     needs: prepare
-    if: needs.prepare.outputs.release == 'true' && needs.prepare.outputs.retag != '[]'
+    if: needs.prepare.outputs.deploy == 'true' && needs.prepare.outputs.retag != '[]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -201,10 +206,14 @@ jobs:
               --image-manifest "$manifest" --image-manifest-media-type "$media" > /dev/null
           done
 
-  # Terraform apply: staging automatically, then production after your approval
-  infra-staging:
-    needs: prepare
-    if: needs.prepare.outputs.infra == 'true'
+  # 3. Staging infrastructure, after your approval: Terraform apply, then Argo CD.
+  #    Runs on every release: it builds staging if it does not exist, and changes nothing if it does.
+  staging-infra:
+    needs: [prepare, build, retag]
+    if: >-
+      always() && needs.prepare.outputs.deploy == 'true' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped') &&
+      (needs.retag.result == 'success' || needs.retag.result == 'skipped')
     runs-on: ubuntu-latest
     environment: staging
     permissions:
@@ -212,9 +221,8 @@ jobs:
       id-token: write
     env:
       TF_VAR_admin_cidr: ${{ secrets.ADMIN_CIDR }}
-    defaults:
-      run:
-        working-directory: aws/environments/staging
+      ADMIN_CIDR: ${{ secrets.ADMIN_CIDR }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -223,6 +231,10 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: "~1.11"
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.1
 
       - name: Sign in to AWS (apply role, staging environment only)
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
@@ -230,13 +242,96 @@ jobs:
           role-to-assume: ${{ vars.TF_APPLY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Apply
+      - name: Terraform apply (staging)
+        working-directory: aws/environments/staging
         run: |
           terraform init -input=false
           terraform apply -input=false -auto-approve -no-color -lock-timeout=5m
 
-  infra-production:
-    needs: infra-staging
+      - name: Install Argo CD on staging
+        run: .github/scripts/install-argocd.sh staging otel-staging
+
+  # 4. Pin the new images in staging's values file. The pull request merges itself once the checks
+  #    pass; this job waits for the merge, so the smoke test only starts after Argo CD has the change.
+  staging-release:
+    needs: [prepare, staging-infra]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.PR_TOKEN }}
+
+      - name: Sign in to AWS (image push role, reads the image digests)
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.IMAGE_PUSH_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Pin the images, open the pull request, wait for it to merge
+        env:
+          GH_TOKEN: ${{ secrets.PR_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+        run: |
+          .github/scripts/pin-images.sh "$STAGING_VALUES" "$TAG"
+          if git diff --quiet; then
+            echo "Staging already runs $TAG: nothing to change"
+            exit 0
+          fi
+
+          branch="release/staging-${TAG}"
+          git config user.name "opentelemetry-release"
+          git config user.email "opentelemetry-release@users.noreply.github.com"
+          git switch -C "$branch"
+          git commit -am "staging: deploy ${TAG}"
+          # --force: a re-run of this job replaces its own branch instead of failing
+          git push --force -u origin "$branch"
+          if [ "$(gh pr view "$branch" --json state -q .state 2>/dev/null)" != "OPEN" ]; then
+            gh pr create --base main --head "$branch" \
+              --title "staging: deploy ${TAG}" \
+              --body "Pins staging to the images of \`${TAG}\` (tag and digest), built and scanned by run ${GITHUB_RUN_ID}. Merges itself once the required checks pass; Argo CD on the staging cluster then deploys it."
+          fi
+          # Fails if no checks are required on main (the ruleset), rather than merging unchecked
+          gh pr merge "$branch" --auto --squash --delete-branch
+
+          for _ in $(seq 1 60); do
+            state=$(gh pr view "$branch" --json state -q .state)
+            [ "$state" = "MERGED" ] && { echo "Merged: Argo CD on staging takes it from here"; exit 0; }
+            [ "$state" = "CLOSED" ] && { echo "The pull request was closed without merging"; exit 1; }
+            echo "Waiting for the checks and the merge ($state)"
+            sleep 30
+          done
+          echo "The pull request did not merge within 30 minutes: look at its checks"
+          exit 1
+
+  # 5. The automatic check on staging
+  smoke-test:
+    needs: staging-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for Argo CD to deploy staging
+        run: sleep 240
+
+      - name: Check the shop and the product list
+        run: |
+          for attempt in $(seq 1 20); do
+            if curl -fsS -o /dev/null "$STAGING_URL/" \
+               && curl -fsS "$STAGING_URL/api/products" | grep -q '"id"'; then
+              echo "Staging is healthy (attempt $attempt)"
+              exit 0
+            fi
+            echo "Not ready yet (attempt $attempt of 20), retrying in 30 seconds"
+            sleep 30
+          done
+          echo "Staging did not pass the check: nothing goes to production"
+          exit 1
+
+  # 6. Production infrastructure, after your approval: Terraform apply, then Argo CD
+  production-infra:
+    needs: smoke-test
     runs-on: ubuntu-latest
     environment: production
     permissions:
@@ -244,9 +339,8 @@ jobs:
       id-token: write
     env:
       TF_VAR_admin_cidr: ${{ secrets.ADMIN_CIDR }}
-    defaults:
-      run:
-        working-directory: aws/environments/production
+      ADMIN_CIDR: ${{ secrets.ADMIN_CIDR }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -256,44 +350,63 @@ jobs:
         with:
           terraform_version: "~1.11"
 
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.1
+
       - name: Sign in to AWS (apply role, production environment only)
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.TF_APPLY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Apply
+      - name: Terraform apply (production)
+        working-directory: aws/environments/production
         run: |
           terraform init -input=false
           terraform apply -input=false -auto-approve -no-color -lock-timeout=5m
 
-  # Open the pull request that sets staging's tag, and let it merge itself once the checks pass
-  staging-pr:
-    needs: [prepare, build, retag]
-    if: >-
-      always() && needs.prepare.outputs.release == 'true' &&
-      needs.build.result == 'success' &&
-      (needs.retag.result == 'success' || needs.retag.result == 'skipped')
+      - name: Install Argo CD on production
+        run: .github/scripts/install-argocd.sh production otel-production
+
+  # 7. The same images for production. You review and merge this pull request: that is the release.
+  production-release:
+    needs: [prepare, production-infra]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.PR_TOKEN }}
 
-      - name: Change the tag, open the pull request, turn on auto-merge
+      - name: Sign in to AWS (image push role, reads the image digests)
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.IMAGE_PUSH_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Pin the same images and open the pull request
         env:
           GH_TOKEN: ${{ secrets.PR_TOKEN }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
         run: |
-          branch="release/staging-${TAG}"
-          sed -i -E "0,/^    tag: \".*\"/s//    tag: \"${TAG}\"/" "$STAGING_VALUES"
-          git diff --stat
+          .github/scripts/pin-images.sh "$PRODUCTION_VALUES" "$TAG"
+          if git diff --quiet; then
+            echo "Production already runs $TAG: nothing to change"
+            exit 0
+          fi
+
+          branch="release/production-${TAG}"
           git config user.name "opentelemetry-release"
           git config user.email "opentelemetry-release@users.noreply.github.com"
-          git switch -c "$branch"
-          git commit -am "staging: deploy ${TAG}"
-          git push -u origin "$branch"
-          gh pr create --base main --head "$branch" \
-            --title "staging: deploy ${TAG}" \
-            --body "Sets staging's image tag to \`${TAG}\` (built and scanned by run ${GITHUB_RUN_ID}). Merges itself once the required checks pass; Argo CD on the staging cluster then deploys it."
-          gh pr merge "$branch" --auto --squash --delete-branch
+          git switch -C "$branch"
+          git commit -am "production: deploy ${TAG}"
+          git push --force -u origin "$branch"
+          if [ "$(gh pr view "$branch" --json state -q .state 2>/dev/null)" != "OPEN" ]; then
+            gh pr create --base main --head "$branch" \
+              --title "production: deploy ${TAG}" \
+              --body "Staging runs \`${TAG}\` and passed the automatic check. Merge this pull request to run exactly the same images (same digests) in production; Argo CD on the production cluster then deploys it. To roll back later, revert this pull request."
+          fi

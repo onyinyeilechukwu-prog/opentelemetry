@@ -81,6 +81,23 @@ resource "aws_eks_access_policy_association" "admin" {
   }
 }
 
+# The release pipeline (Terraform apply role) installs Argo CD, so it is cluster admin too.
+# It can only reach the API server while its job briefly adds the runner's IP to the allowed list.
+resource "aws_eks_access_entry" "pipeline" {
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = var.pipeline_principal_arn
+}
+
+resource "aws_eks_access_policy_association" "pipeline" {
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = aws_eks_access_entry.pipeline.principal_arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+
+  access_scope {
+    type = "cluster"
+  }
+}
+
 # IAM role for the worker nodes
 resource "aws_iam_role" "nodes" {
   name = "${var.name}-nodes"

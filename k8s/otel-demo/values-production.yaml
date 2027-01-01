@@ -1,6 +1,7 @@
 # Production: highly available. Two copies of every service on the shopping path, spread across
 # both zones (preferred), so a pod, a node or a whole zone can fail without the shop going down.
-# The pipeline changes the tag below through a pull request that you review and merge.
+# The release pipeline pins the same images as staging (the tag below, and tag + digest per service
+# under components) through a pull request that you review and merge (.github/scripts/pin-images.sh).
 
 default:
   image:
