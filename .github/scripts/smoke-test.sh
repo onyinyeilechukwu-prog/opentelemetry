@@ -8,8 +8,20 @@
 #   3. Add to cart            frontend -> cart -> Valkey
 #   4. Place an order         frontend -> checkout -> cart, product-catalog, currency, shipping,
 #                             quote, payment and email
-# Any failure stops the pipeline, so nothing goes further.
+# Steps 2 to 4 are tried up to 5 times, 15 seconds apart: right after a rollout, a service's first
+# requests can be slow while it warms up (a real fault keeps failing). Any step that still fails
+# stops the pipeline, so nothing goes further.
 set -euo pipefail
+
+# Run a command up to 5 times, 15 seconds apart
+retry() {
+  for attempt in 1 2 3 4 5; do
+    "$@" && return 0
+    echo "   attempt $attempt of 5 failed, retrying in 15 seconds"
+    sleep 15
+  done
+  return 1
+}
 
 url="$1"
 user="pipeline-test-${GITHUB_RUN_ID:-local}"
@@ -21,22 +33,34 @@ for attempt in $(seq 1 20); do
   sleep 30
 done
 
-echo "2. Product list"
-product_id=$(curl -fsS "$url/api/products" | jq -r '.[0].id // empty')
-[ -n "$product_id" ] || { echo "No products returned"; exit 1; }
-echo "   first product: $product_id"
+get_product() {
+  product_id=$(curl -fsS "$url/api/products" | jq -r '.[0].id // empty')
+  [ -n "$product_id" ]
+}
 
-echo "3. Add to cart"
-curl -fsS -X POST "$url/api/cart" -H 'Content-Type: application/json' \
-  -d "{\"userId\":\"$user\",\"item\":{\"productId\":\"$product_id\",\"quantity\":1}}" >/dev/null
+add_to_cart() {
+  curl -fsS -X POST "$url/api/cart" -H 'Content-Type: application/json' \
+    -d "{\"userId\":\"$user\",\"item\":{\"productId\":\"$product_id\",\"quantity\":1}}" >/dev/null
+}
 
-echo "4. Place an order"
-order_id=$(curl -fsS -X POST "$url/api/checkout?currencyCode=USD" -H 'Content-Type: application/json' \
+place_order() {
+  order_id=$(curl -fsS -X POST "$url/api/checkout?currencyCode=USD" -H 'Content-Type: application/json' \
   -d "{\"userId\":\"$user\",\"email\":\"pipeline-test@example.com\",\"userCurrency\":\"USD\",
        \"address\":{\"streetAddress\":\"1600 Amphitheatre Parkway\",\"zipCode\":\"94043\",\"city\":\"Mountain View\",\"state\":\"CA\",\"country\":\"United States\"},
        \"creditCard\":{\"creditCardNumber\":\"4432-8015-6152-0454\",\"creditCardExpirationMonth\":1,\"creditCardExpirationYear\":2039,\"creditCardCvv\":672}}" \
   | jq -r '.orderId // empty')
-[ -n "$order_id" ] || { echo "The order was not placed"; exit 1; }
+  [ -n "$order_id" ]
+}
+
+echo "2. Product list"
+retry get_product || { echo "No products returned"; exit 1; }
+echo "   first product: $product_id"
+
+echo "3. Add to cart"
+retry add_to_cart || { echo "Could not add to the cart"; exit 1; }
+
+echo "4. Place an order"
+retry place_order || { echo "The order was not placed"; exit 1; }
 echo "   order placed: $order_id"
 
 echo "All checks passed"
