@@ -11,6 +11,8 @@ metadata:
     alb.ingress.kubernetes.io/ssl-redirect: "443"
     alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
     alb.ingress.kubernetes.io/load-balancer-attributes: routing.http.drop_invalid_header_fields.enabled=true
+    # /feature, /loadgen and /jaeger have no login, so they stay blocked (403).
+    # /grafana is open: it has its own login (see grafana in values-production.yaml).
     alb.ingress.kubernetes.io/actions.block-admin: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"403","messageBody":"Forbidden"}}'
     external-dns.alpha.kubernetes.io/hostname: onyinyeilechukwu.com,www.onyinyeilechukwu.com
 spec:
@@ -30,13 +32,6 @@ spec:
                 port:
                   name: use-annotation
           - path: /loadgen
-            pathType: Prefix
-            backend:
-              service:
-                name: block-admin
-                port:
-                  name: use-annotation
-          - path: /grafana
             pathType: Prefix
             backend:
               service:

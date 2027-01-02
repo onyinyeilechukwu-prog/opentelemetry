@@ -216,3 +216,41 @@ grafana:
       searchNamespace: ALL
     dashboards:
       searchNamespace: ALL
+  # Production's Grafana is public at https://onyinyeilechukwu.com/grafana/, so it needs a login.
+  # The Secret grafana-secrets is made by the release (.github/scripts/grafana-secrets.sh) from the
+  # production environment's GitHub secrets; no password or email address is in this repo.
+  admin:
+    existingSecret: grafana-secrets
+    userKey: admin-user
+    passwordKey: admin-password
+  # Gmail login for sending alert emails
+  smtp:
+    existingSecret: grafana-secrets
+    userKey: smtp-user
+    passwordKey: smtp-password
+  envValueFrom:
+    # Sender address, the same Gmail account
+    GF_SMTP_FROM_ADDRESS:
+      secretKeyRef: {name: grafana-secrets, key: smtp-user}
+    # Who receives the alerts; used by the contact point in manifests/production/grafana-notifications.yaml
+    ALERT_EMAIL:
+      secretKeyRef: {name: grafana-secrets, key: alert-email}
+  grafana.ini:
+    auth:
+      # Show the login form (the demo hides it)
+      disable_login_form: false
+    auth.anonymous:
+      # No more anonymous visitors with admin rights
+      enabled: false
+    server:
+      # The public address, used in links inside alert emails
+      root_url: https://onyinyeilechukwu.com/grafana
+      serve_from_sub_path: true
+    security:
+      # The login cookie is only sent over HTTPS
+      cookie_secure: true
+    smtp:
+      enabled: true
+      host: smtp.gmail.com:587
+      from_name: OpenTelemetry shop alerts
+      startTLS_policy: MandatoryStartTLS

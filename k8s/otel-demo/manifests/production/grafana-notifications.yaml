@@ -1,0 +1,31 @@
+# Where Grafana sends alerts: one email contact point, and a policy that sends every alert to it.
+# The address comes from the ALERT_EMAIL setting (from the Secret grafana-secrets), not from this file.
+# Grafana picks up ConfigMaps with the label grafana_alert: "1".
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-notifications
+  namespace: otel-demo
+  labels:
+    grafana_alert: "1"
+data:
+  notifications.yaml: |
+    apiVersion: 1
+    contactPoints:
+      - orgId: 1
+        name: email-alerts
+        receivers:
+          - uid: email-alerts
+            type: email
+            settings:
+              addresses: ${ALERT_EMAIL}
+              singleEmail: false
+    policies:
+      - orgId: 1
+        receiver: email-alerts
+        # Alerts with the same name are grouped into one email
+        group_by: [grafana_folder, alertname]
+        group_wait: 30s
+        group_interval: 5m
+        # A problem that is still going on is emailed again every 4 hours
+        repeat_interval: 4h
