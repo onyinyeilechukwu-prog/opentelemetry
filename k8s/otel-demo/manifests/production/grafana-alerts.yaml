@@ -1,3 +1,9 @@
+# Alert rules (production). Grafana checks each rule every minute; an alert that stays true for the
+# "for" time is sent to the email contact point (manifests/production/grafana-notifications.yaml).
+#   Shop metrics (data source webstore-metrics): ShopErrorsHigh, ShopSlow
+#   Cluster metrics (data source prometheus = Cluster Prometheus): ServiceDown, PodRestarting,
+#   NodeMemoryHigh, NodeDiskHigh. Rules with {{ $labels... }} send one alert per pod or node.
+# Grafana picks up ConfigMaps with the label grafana_alert: "1".
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -41,11 +47,12 @@ data:
             execErrState: Error
             for: 5m
             annotations:
-              summary: More than 5% of shop requests are failing
+              summary: 'More than 5% of shop requests are failing'
+              description: 'Customers are getting errors. Open Grafana, then Jaeger traces for the frontend with errors, to see which service fails.'
             labels:
               severity: critical
-          - uid: otel-payment-errors
-            title: PaymentErrorsHigh
+          - uid: otel-shop-slow
+            title: ShopSlow
             condition: threshold
             data:
               - refId: query
@@ -54,7 +61,7 @@ data:
                   to: 0
                 datasourceUid: webstore-metrics
                 model:
-                  expr: 'sum(rate(traces_span_metrics_calls_total{service_name="payment", status_code="STATUS_CODE_ERROR"}[5m])) / sum(rate(traces_span_metrics_calls_total{service_name="payment"}[5m]))'
+                  expr: 'histogram_quantile(0.95, sum by (le) (rate(traces_span_metrics_duration_milliseconds_bucket{service_name="frontend", span_kind="SPAN_KIND_SERVER"}[5m])))'
                   instant: true
                   refId: query
               - refId: threshold
@@ -64,27 +71,59 @@ data:
                   expression: query
                   conditions:
                     - evaluator:
-                        params: [0.1]
+                        params: [1000]
                         type: gt
+                  refId: threshold
+            noDataState: OK
+            execErrState: Error
+            for: 5m
+            annotations:
+              summary: 'The slowest 5% of shop requests take more than 1 second'
+              description: '95% of requests should finish within 1 second. Look for slow spans in Jaeger traces for the frontend.'
+            labels:
+              severity: warning
+          - uid: otel-service-down
+            title: ServiceDown
+            condition: threshold
+            data:
+              - refId: query
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: prometheus
+                model:
+                  expr: 'kube_deployment_status_replicas_available{namespace="otel-demo"}'
+                  instant: true
+                  refId: query
+              - refId: threshold
+                datasourceUid: __expr__
+                model:
+                  type: threshold
+                  expression: query
+                  conditions:
+                    - evaluator:
+                        params: [1]
+                        type: lt
                   refId: threshold
             noDataState: OK
             execErrState: Error
             for: 2m
             annotations:
-              summary: More than 10% of payments are failing
+              summary: 'Shop service {{ $labels.deployment }} has no running, ready pod'
+              description: 'Nothing can answer for this service. Check its pods: kubectl get pods -n otel-demo, and the Kubernetes events data source.'
             labels:
               severity: critical
-          - uid: otel-server-memory
-            title: ServerMemoryHigh
+          - uid: otel-pod-restarting
+            title: PodRestarting
             condition: threshold
             data:
               - refId: query
                 relativeTimeRange:
                   from: 600
                   to: 0
-                datasourceUid: webstore-metrics
+                datasourceUid: prometheus
                 model:
-                  expr: 'max(system_memory_utilization_ratio{state="used"})'
+                  expr: 'sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[10m]))'
                   instant: true
                   refId: query
               - refId: threshold
@@ -94,27 +133,59 @@ data:
                   expression: query
                   conditions:
                     - evaluator:
-                        params: [0.9]
+                        params: [3]
+                        type: gt
+                  refId: threshold
+            noDataState: OK
+            execErrState: Error
+            for: 0s
+            annotations:
+              summary: 'Pod {{ $labels.namespace }}/{{ $labels.pod }} restarted more than 3 times in 10 minutes'
+              description: 'The pod keeps crashing or failing its liveness probe. Check its logs and the Kubernetes events data source.'
+            labels:
+              severity: warning
+          - uid: otel-node-memory
+            title: NodeMemoryHigh
+            condition: threshold
+            data:
+              - refId: query
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: prometheus
+                model:
+                  expr: '1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)'
+                  instant: true
+                  refId: query
+              - refId: threshold
+                datasourceUid: __expr__
+                model:
+                  type: threshold
+                  expression: query
+                  conditions:
+                    - evaluator:
+                        params: [0.85]
                         type: gt
                   refId: threshold
             noDataState: NoData
             execErrState: Error
             for: 5m
             annotations:
-              summary: Server memory is above 90%
+              summary: 'Node {{ $labels.instance }} is using more than 85% of its memory'
+              description: 'Pods on this node may be killed for lack of memory. Check the Node logs data source for out-of-memory kills.'
             labels:
               severity: warning
-          - uid: otel-server-disk
-            title: ServerDiskHigh
+          - uid: otel-node-disk
+            title: NodeDiskHigh
             condition: threshold
             data:
               - refId: query
                 relativeTimeRange:
                   from: 600
                   to: 0
-                datasourceUid: webstore-metrics
+                datasourceUid: prometheus
                 model:
-                  expr: 'sum by (mountpoint) (system_filesystem_usage_bytes{state="used"}) / sum by (mountpoint) (system_filesystem_usage_bytes)'
+                  expr: '1 - (node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|overlay"})'
                   instant: true
                   refId: query
               - refId: threshold
@@ -131,6 +202,7 @@ data:
             execErrState: Error
             for: 10m
             annotations:
-              summary: A server disk is more than 85% full
+              summary: 'Node {{ $labels.instance }} disk is more than 85% full'
+              description: 'A full disk stops new pods and images. Old images are cleaned up by the kubelet; if it stays high, the node needs a bigger disk.'
             labels:
               severity: warning
