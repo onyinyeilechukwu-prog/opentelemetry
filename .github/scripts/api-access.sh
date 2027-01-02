@@ -19,12 +19,22 @@ current() {
     --query 'cluster.resourcesVpcConfig.publicAccessCidrs' --output text
 }
 
-# Change the allowed list and wait until AWS has applied it (usually a few minutes)
+# Change the allowed list and wait until AWS has applied it (usually a few minutes).
+# AWS allows one change at a time on a cluster: wait until it is ACTIVE, and retry if another
+# change starts first ("update in progress").
 set_allowed() {
-  local update_id status
-  update_id=$(aws eks update-cluster-config --name "$cluster" \
-    --resources-vpc-config "endpointPublicAccess=true,endpointPrivateAccess=true,publicAccessCidrs=$1" \
-    --query 'update.id' --output text)
+  local update_id="" status
+  for attempt in 1 2 3 4 5; do
+    aws eks wait cluster-active --name "$cluster"
+    if update_id=$(aws eks update-cluster-config --name "$cluster" \
+      --resources-vpc-config "endpointPublicAccess=true,endpointPrivateAccess=true,publicAccessCidrs=$1" \
+      --query 'update.id' --output text); then
+      break
+    fi
+    echo "Another change is in progress (attempt $attempt of 5), retrying in 60 seconds"
+    sleep 60
+  done
+  [ -n "$update_id" ] || { echo "Could not change the allowed list"; return 1; }
   for _ in $(seq 1 60); do
     status=$(aws eks describe-update --name "$cluster" --update-id "$update_id" \
       --query 'update.status' --output text)

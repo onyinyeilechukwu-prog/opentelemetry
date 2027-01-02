@@ -207,3 +207,12 @@ components:
   telemetry-docs:
     imageOverride:
       tag: 7efae1ef09a4-telemetry-docs@sha256:ce32254bfe1c56775f4225f5151c636ea9aaf53921e89dfac80a866732d1731d
+
+# Grafana (production): also read data sources and dashboards from other namespaces, so the
+# cluster dashboards and data source from kube-prometheus-stack (namespace monitoring) appear here.
+grafana:
+  sidecar:
+    datasources:
+      searchNamespace: ALL
+    dashboards:
+      searchNamespace: ALL
