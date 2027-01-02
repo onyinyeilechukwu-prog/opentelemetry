@@ -24,6 +24,25 @@ spec:
           enabled: false
         kubeProxy:
           enabled: false
+        # The operator starts after the chart's object types (CRDs) are ready. Without this it can
+        # start a few seconds too early, decide "prometheuses" is not installed, and never build Prometheus.
+        prometheusOperator:
+          annotations:
+            argocd.argoproj.io/sync-wave: "1"
+        # No second Grafana: the shop's Grafana shows the cluster dashboards and this Prometheus.
+        # The dashboards and the data source are still created, as ConfigMaps the shop's Grafana reads.
+        grafana:
+          enabled: false
+          forceDeployDashboards: true
+          forceDeployDatasources: true
+          sidecar:
+            datasources:
+              name: Cluster Prometheus
+              uid: prometheus
+              # The shop's Prometheus stays the default; only one data source can be the default
+              isDefaultDatasource: false
+              alertmanager:
+                enabled: false
   destination:
     server: https://kubernetes.default.svc
     namespace: monitoring

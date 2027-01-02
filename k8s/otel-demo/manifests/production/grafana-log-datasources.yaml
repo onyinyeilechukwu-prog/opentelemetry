@@ -1,0 +1,43 @@
+# Two more data sources for the shop's Grafana, both reading OpenSearch:
+#   Kubernetes events - written by fluent-bit-events (index k8s-events-<date>)
+#   Node logs         - written by fluent-bit-node-logs (index node-logs-<date>)
+# Grafana picks up ConfigMaps with the label grafana_datasource: "1".
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-log-datasources
+  namespace: otel-demo
+  labels:
+    grafana_datasource: "1"
+data:
+  log-datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Kubernetes events
+        uid: k8s-events
+        type: grafana-opensearch-datasource
+        url: http://opensearch:9200/
+        access: proxy
+        editable: false
+        jsonData:
+          database: "k8s-events-*"
+          flavor: opensearch
+          version: 3.10.1
+          timeField: "@timestamp"
+          logMessageField: message
+          logLevelField: type
+          pplEnabled: true
+      - name: Node logs
+        uid: node-logs
+        type: grafana-opensearch-datasource
+        url: http://opensearch:9200/
+        access: proxy
+        editable: false
+        jsonData:
+          database: "node-logs-*"
+          flavor: opensearch
+          version: 3.10.1
+          timeField: "@timestamp"
+          logMessageField: MESSAGE
+          logLevelField: PRIORITY
+          pplEnabled: true

@@ -1,0 +1,23 @@
+# Root Application ("app of apps") for production. Argo CD watches the folder k8s/argocd/production/ on main:
+# a new, changed or deleted Application file there is applied to this cluster by Argo CD itself.
+# The release pipeline only applies this one file, when it installs Argo CD.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/onyinyeilechukwu-prog/opentelemetry.git
+    targetRevision: main
+    path: k8s/argocd/production
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      # Deleting an Application file removes that Application (and what it installed)
+      prune: true
+      # Changes made by hand in the cluster are put back to what Git says
+      selfHeal: true

@@ -90,12 +90,13 @@ jobs:
             build=$(python3 .github/scripts/changed-services.py "$base" "$GITHUB_SHA")
           fi
 
-          # Deploy when a service, the infrastructure or the Argo CD setup changed, or when run by hand.
-          # A merge that only changes the values files (this workflow's own pull requests) deploys nothing.
+          # Deploy when a service, the infrastructure or the pipeline changed, or when run by hand.
+          # Nothing to deploy for the values files (Argo CD reads them from main) or for Argo CD
+          # Application files under k8s/argocd/ (each cluster's root Application applies them).
           deploy=false
           [ "$build" != "[]" ] && deploy=true
           if git diff --name-only "$base" "$GITHUB_SHA" \
-               | grep -qE '^(aws/(environments/(staging|production)|modules/eks-platform)/|k8s/argocd/|\.github/)'; then
+               | grep -qE '^(aws/(environments/(staging|production)|modules/eks-platform)/|\.github/)'; then
             deploy=true
           fi
           [ "$EVENT" = "workflow_dispatch" ] && deploy=true

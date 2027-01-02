@@ -1,0 +1,82 @@
+# Fluent Bit on every node (DaemonSet): reads the node's own logs from the system journal
+# (kubelet, containerd and kernel messages such as out-of-memory kills) and sends them to
+# OpenSearch as node-logs-<date>. Grafana shows them through the "Node logs" data source.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fluent-bit-node-logs
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://fluent.github.io/helm-charts
+    chart: fluent-bit
+    targetRevision: 0.59.1 # Fluent Bit 5.2.2
+    helm:
+      releaseName: fluent-bit-node-logs
+      valuesObject:
+        kind: DaemonSet
+        # Only the journal (read-only) and the machine ID (to find this node's journal folder)
+        daemonSetVolumes:
+          - name: journal
+            hostPath:
+              path: /var/log/journal
+          - name: machine-id
+            hostPath:
+              path: /etc/machine-id
+              type: File
+        daemonSetVolumeMounts:
+          - name: journal
+            mountPath: /var/log/journal
+            readOnly: true
+          - name: machine-id
+            mountPath: /etc/machine-id
+            readOnly: true
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests: {cpu: 20m, memory: 50Mi}
+          limits: {memory: 100Mi}
+        config:
+          inputs: |
+            [INPUT]
+                Name systemd
+                Tag node.*
+                Path /var/log/journal
+                Systemd_Filter _SYSTEMD_UNIT=kubelet.service
+                Systemd_Filter _SYSTEMD_UNIT=containerd.service
+                Systemd_Filter _TRANSPORT=kernel
+                Systemd_Filter_Type Or
+                Read_From_Tail On
+                Strip_Underscores On
+          filters: |
+            [FILTER]
+                Name record_modifier
+                Match node.*
+                Record cluster otel-production
+          outputs: |
+            [OUTPUT]
+                Name opensearch
+                Match node.*
+                Host opensearch.otel-demo.svc.cluster.local
+                Port 9200
+                Logstash_Format On
+                Logstash_Prefix node-logs
+                Suppress_Type_Name On
+                Replace_Dots On
+                Trace_Error On
+                Retry_Limit 5
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: logging
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
