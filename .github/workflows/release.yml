@@ -5,7 +5,7 @@
 #   3. staging      after your approval, in order: Terraform apply, install Argo CD, pin the new
 #                   images (tag + digest) through a pull request that merges itself, wait until
 #                   Argo CD reports the shop Healthy, then the smoke and checkout tests
-#   4. production   after your approval: Terraform apply, install Argo CD, then the pull request
+#   4. production   after your approval: Terraform apply, install Argo CD, Grafana's secrets, then the pull request
 #                   with the same images, which you review and merge
 # A merge that only changes the values files (the pull requests this workflow opens) does nothing here.
 # Jobs after build/retag say "not cancelled, and the job before succeeded": without that,
@@ -322,6 +322,14 @@ jobs:
         run: |
           aws eks update-kubeconfig --name otel-production --region "$AWS_REGION"
           .github/scripts/install-argocd.sh production
+
+      - name: Grafana secrets (from the production environment's secrets)
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: .github/scripts/grafana-secrets.sh
 
       - name: Close the API server to this runner
         if: always()
