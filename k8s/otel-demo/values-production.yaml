@@ -5,8 +5,7 @@
 
 default:
   image:
-    tag: "none"
-
+    tag: "7efae1ef09a4"
 components:
   frontend-proxy:
     replicas: 2
@@ -24,7 +23,8 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: frontend-proxy
-
+    imageOverride:
+      tag: 7efae1ef09a4-frontend-proxy@sha256:45b04c2b3052a6f9a3f62de4d13cd4d66ee0ff6aa8ea0355ffa4d007ff5e6a1a
   frontend:
     replicas: 2
     # CPU request: the Horizontal Pod Autoscaler measures CPU use against it
@@ -41,7 +41,8 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: frontend
-
+    imageOverride:
+      tag: 7efae1ef09a4-frontend@sha256:5e0a15515d412abc97fe899e51bb8763a1bd34a999f84ef31cd8552ec436c51e
   product-catalog:
     replicas: 2
     schedulingRules:
@@ -54,7 +55,8 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: product-catalog
-
+    imageOverride:
+      tag: 7efae1ef09a4-product-catalog@sha256:6598f772c68edfe5d73be01003a794771f96ef63a7908da0866ff515b672f5dd
   cart:
     replicas: 2
     schedulingRules:
@@ -67,7 +69,8 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: cart
-
+    imageOverride:
+      tag: 7efae1ef09a4-cart@sha256:07833b7649c7f60ff5f11acb03d3228c6aac8c42eb426c517f143d4839a3eec3
   checkout:
     replicas: 2
     # CPU request: the Horizontal Pod Autoscaler measures CPU use against it
@@ -84,7 +87,8 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: checkout
-
+    imageOverride:
+      tag: 7efae1ef09a4-checkout@sha256:03c12188b7bf7f36e00ce704c3abbc815be590e9429c9928fe6d294850ec126f
   currency:
     replicas: 2
     schedulingRules:
@@ -97,7 +101,8 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: currency
-
+    imageOverride:
+      tag: 7efae1ef09a4-currency@sha256:b034f4ff785d7836ec2d0b7bd979016afcbd6fdb1605d11740afdc89c17709ae
   payment:
     replicas: 2
     schedulingRules:
@@ -110,7 +115,8 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: payment
-
+    imageOverride:
+      tag: 7efae1ef09a4-payment@sha256:2392e0cf073671bf492228d7ad0dea894ddfa1ee422177167672f240c006928d
   shipping:
     replicas: 2
     schedulingRules:
@@ -123,7 +129,8 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: shipping
-
+    imageOverride:
+      tag: 7efae1ef09a4-shipping@sha256:ecb68b24e11f51398569a6c761fbe80fcb064f4173ab3ee6509c4bff1a445f67
   quote:
     replicas: 2
     schedulingRules:
@@ -136,7 +143,8 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: quote
-
+    imageOverride:
+      tag: 7efae1ef09a4-quote@sha256:8ca428e7591cdf3c1122a8a85c9966f6d0ae62baecb371404ead930d469662f6
   email:
     replicas: 2
     schedulingRules:
@@ -149,7 +157,8 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: email
-
+    imageOverride:
+      tag: 7efae1ef09a4-email@sha256:dbff8df10e0e50e0618c3e4fa25dcff844420b5d6770045b35d8596c32a15476
   recommendation:
     replicas: 2
     schedulingRules:
@@ -162,7 +171,8 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: recommendation
-
+    imageOverride:
+      tag: 7efae1ef09a4-recommendation@sha256:8026e2f978c3f09f827dbc80ff4cf44b273055f95b7dfb9352a7414a10c2234a
   ad:
     replicas: 2
     schedulingRules:
@@ -175,7 +185,8 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: ad
-
+    imageOverride:
+      tag: 7efae1ef09a4-ad@sha256:7e3ff5742b8253bc6b441a388f85065393bbf594945b068c3843dc2a78c07a8a
   image-provider:
     replicas: 2
     schedulingRules:
@@ -188,3 +199,11 @@ components:
                 labelSelector:
                   matchLabels:
                     opentelemetry.io/name: image-provider
+    imageOverride:
+      tag: 7efae1ef09a4-image-provider@sha256:638d838f1999ea952dd6f05f8ee954cc8d69139aa036b5e6a3f79d0fa15ae70f
+  load-generator:
+    imageOverride:
+      tag: 7efae1ef09a4-load-generator@sha256:ddd5bdf7a8b9b12588de95929afa427df6f113763e367796d9d81b05486227f0
+  telemetry-docs:
+    imageOverride:
+      tag: 7efae1ef09a4-telemetry-docs@sha256:ce32254bfe1c56775f4225f5151c636ea9aaf53921e89dfac80a866732d1731d
